@@ -1,0 +1,83 @@
+# DEIMv2-L custom config pour dataset Michelin defauts pneus
+# Backbone : HGNetv2-B4 (compatible Tesla T4 16GB)
+# 100 epochs depuis poids COCO (sans -t)
+
+__include__: [
+  '../../dataset/custom_detection.yml',
+  '../../runtime.yml',
+  '../../base/dataloader.yml',
+  '../../base/optimizer.yml',
+  '../../base/deimv2.yml',
+]
+
+output_dir: ./output/deimv2_hgnetv2_l_custom
+
+# ── Backbone ─────────────────────────────────────────────────
+HGNetv2:
+  name: 'B4'
+  return_idx: [1, 2, 3]
+  freeze_stem_only: True
+  freeze_at: 0
+  freeze_norm: True
+  pretrained: True   # poids ImageNet via torchvision
+
+# ── Optimizer : LR standard COCO ─────────────────────────────
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone)(?!.*norm|bn).*$'
+      lr: 0.000025
+    -
+      params: '^(?=.*(?:encoder|decoder))(?=.*(?:norm|bn)).*$'
+      weight_decay: 0.
+  lr: 0.0005
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
+
+# ── Schedule : 100 epochs ────────────────────────────────────
+epoches: 100
+flat_epoch: 50       # 50% de 100
+no_aug_epoch: 10     # 10% de 100
+warmup_iter: 2000    # valeur standard COCO
+
+# ── Batch size adapte Tesla T4 16GB ─────────────────────────
+train_dataloader:
+  total_batch_size: 8
+  dataset:
+    transforms:
+      policy:
+        epoch: [5, 25, 35]   # proportionnel a [4, 29, 50] sur 58 epochs
+        ops: ['Mosaic', 'RandomPhotometricDistort', 'RandomZoomOut', 'RandomIoUCrop']
+      mosaic_prob: 0.5
+  collate_fn:
+    mixup_prob: 0.5
+    mixup_epochs: [5, 25]    # proportionnel a [4, 29]
+    stop_epoch: 35           # proportionnel a 50
+    copyblend_prob: 0.5
+    copyblend_epochs: [5, 35] # proportionnel a [4, 50]
+    area_threshold: 100
+    num_objects: 3
+    with_expand: True
+    expand_ratios: [0.1, 0.25]
+    ema_restart_decay: 0.9999
+    base_size_repeat: 4
+
+val_dataloader:
+  total_batch_size: 8
+
+# ── Matcher change epoch adapte ──────────────────────────────
+DEIMCriterion:
+  weight_dict: {loss_mal: 1, loss_bbox: 5, loss_giou: 2, loss_fgl: 0.15, loss_ddf: 1.5}
+  losses: ['mal', 'boxes', 'local']
+  gamma: 1.5
+  alpha: 0.75
+  reg_max: 32
+  matcher:
+    type: HungarianMatcher
+    weight_dict: {cost_class: 2, cost_bbox: 5, cost_giou: 2}
+    alpha: 0.25
+    gamma: 2.0
+    change_matcher: True
+    iou_order_alpha: 4.0
+    matcher_change_epoch: 45   # 45% de 100
